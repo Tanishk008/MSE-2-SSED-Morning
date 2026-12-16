@@ -1,72 +1,70 @@
+# Deployment stack using the images published to Docker Hub (no local builds).
+# Requires a .env file with DOCKERHUB_USERNAME and the database/JWT values.
+#   docker compose -f docker-compose.deploy.yml pull
+#   docker compose -f docker-compose.deploy.yml up -d
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-taskflow}
+      POSTGRES_USER: ${POSTGRES_USER:-taskflow_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./backend/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./backend/db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" ]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
     networks:
-      - taskflow-network
+      - taskflow
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
-      timeout: 5s
+      timeout: 3s
       retries: 10
     networks:
-      - taskflow-network
+      - taskflow
 
   backend:
-    image: ${DOCKERHUB_USERNAME}/taskflow-backend:latest
+    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME must be set in .env}/taskflow-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
-    ports:
-      - "3000:3000"
     environment:
-      NODE_ENV: production
-      PORT: 3000
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      JWT_SECRET: ${JWT_SECRET}
+      PORT: ${PORT:-3000}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    healthcheck:
-      test: [ "CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))" ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 15s
+    ports:
+      - "3000:3000"
     networks:
-      - taskflow-network
+      - taskflow
 
   frontend:
-    image: ${DOCKERHUB_USERNAME}/taskflow-frontend:latest
+    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME must be set in .env}/taskflow-frontend:${IMAGE_TAG:-latest}
     restart: unless-stopped
-    ports:
-      - "8080:80"
     depends_on:
       backend:
         condition: service_healthy
+    ports:
+      - "8080:80"
     networks:
-      - taskflow-network
+      - taskflow
+
+networks:
+  taskflow:
+    driver: bridge
 
 volumes:
   postgres_data:
-
-networks:
-  taskflow-network:
-    driver: bridge
